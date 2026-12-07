@@ -105,9 +105,21 @@ pub enum Commands {
         /// Mip level to extract (0 = highest resolution)
         #[arg(short, long, default_value = "0")]
         mip: usize,
-        /// Texture format: bc7 or bc1
+        /// Texture format: bc7, bc1, or bc3
         #[arg(short = 'F', long, default_value = "bc7")]
         format: String,
+        /// Decode as UE5 Virtual Texture (Morton-ordered tiled ubulk)
+        #[arg(long = "virtual-texture", alias = "vt")]
+        virtual_texture: bool,
+        /// Logical tile size in pixels for Virtual Textures
+        #[arg(long, default_value = "128")]
+        tile_size: u32,
+        /// Border pixels per side around each Virtual Texture physical tile
+        #[arg(long, default_value = "4")]
+        tile_border: u32,
+        /// Byte offset before the first Virtual Texture tile in .ubulk
+        #[arg(long, default_value = "4")]
+        header_offset: usize,
     },
     /// Dump ScriptObjects from global.utoc to JSON (for class resolution)
     ScriptObjects {

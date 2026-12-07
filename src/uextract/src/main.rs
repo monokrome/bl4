@@ -60,6 +60,10 @@ fn main() -> Result<()> {
                 output,
                 mip,
                 format,
+                virtual_texture,
+                tile_size,
+                tile_border,
+                header_offset,
             } => commands::extract_texture_cmd(&commands::ExtractTextureOptions {
                 ubulk_path: &ubulk,
                 width,
@@ -67,6 +71,10 @@ fn main() -> Result<()> {
                 output_path: &output,
                 mip_level: mip,
                 format: &format,
+                virtual_texture,
+                tile_size,
+                tile_border,
+                header_offset,
             }),
             Commands::ScriptObjects {
                 input,

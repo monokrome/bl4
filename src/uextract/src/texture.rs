@@ -313,6 +313,104 @@ pub fn decode_bc3(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     Ok(u32_to_u8_rgba(&output))
 }
 
+/// Decode a 2D Morton (Z-order) curve index into (x, y) tile coordinates.
+#[must_use]
+pub fn morton_decode(mut idx: u32) -> (u32, u32) {
+    let mut x = 0u32;
+    let mut y = 0u32;
+    let mut bit = 0u32;
+    while idx != 0 {
+        x |= (idx & 1) << bit;
+        idx >>= 1;
+        y |= (idx & 1) << bit;
+        idx >>= 1;
+        bit += 1;
+    }
+    (x, y)
+}
+
+/// Decode a UE5 Virtual Texture `.ubulk` buffer (Morton-ordered bordered tiles) to RGBA8.
+pub fn decode_virtual_texture(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+    tile_size: u32,
+    tile_border: u32,
+    header_offset: usize,
+) -> Result<Vec<u8>> {
+    if tile_size == 0 || !width.is_multiple_of(tile_size) || !height.is_multiple_of(tile_size) {
+        bail!(
+            "Texture dimensions {}x{} must be divisible by tile_size {}",
+            width,
+            height,
+            tile_size
+        );
+    }
+
+    let phys_size = tile_size + 2 * tile_border;
+    let block_size = format.block_size() as u32;
+    if block_size == 0 || !phys_size.is_multiple_of(block_size) {
+        bail!(
+            "Physical tile size {} is incompatible with format {:?}",
+            phys_size,
+            format
+        );
+    }
+
+    let blocks_per_side = (phys_size / block_size) as usize;
+    let tile_bytes = blocks_per_side * blocks_per_side * format.bytes_per_block();
+    let tiles_x = width / tile_size;
+    let tiles_y = height / tile_size;
+    let total_tiles = (tiles_x * tiles_y) as usize;
+    let required_len = header_offset + total_tiles * tile_bytes;
+
+    if data.len() < required_len {
+        bail!(
+            "Virtual texture ubulk too small: got {} bytes, need at least {} bytes ({} tiles * {} bytes + {} header)",
+            data.len(),
+            required_len,
+            total_tiles,
+            tile_bytes,
+            header_offset
+        );
+    }
+
+    let mut out_rgba = vec![0u8; (width as usize) * (height as usize) * 4];
+    let stride = (width as usize) * 4;
+    let tile_row_bytes = (tile_size as usize) * 4;
+    let phys_stride = (phys_size as usize) * 4;
+    let border = tile_border as usize;
+
+    for i in 0..total_tiles {
+        let start = header_offset + i * tile_bytes;
+        let tile_data = &data[start..start + tile_bytes];
+        let tile_rgba = match format {
+            PixelFormat::BC1 => decode_bc1(tile_data, phys_size, phys_size)?,
+            PixelFormat::BC3 => decode_bc3(tile_data, phys_size, phys_size)?,
+            PixelFormat::BC7 => decode_bc7(tile_data, phys_size, phys_size)?,
+            PixelFormat::RGBA8 => tile_data.to_vec(),
+            _ => bail!("Unsupported virtual texture format: {:?}", format),
+        };
+
+        let (tx, ty) = morton_decode(i as u32);
+        if tx >= tiles_x || ty >= tiles_y {
+            continue;
+        }
+        let dst_x = (tx * tile_size) as usize;
+        let dst_y = (ty * tile_size) as usize;
+
+        for row in 0..(tile_size as usize) {
+            let src_off = (border + row) * phys_stride + border * 4;
+            let dst_off = (dst_y + row) * stride + dst_x * 4;
+            out_rgba[dst_off..dst_off + tile_row_bytes]
+                .copy_from_slice(&tile_rgba[src_off..src_off + tile_row_bytes]);
+        }
+    }
+
+    Ok(out_rgba)
+}
+
 /// Save RGBA data as PNG
 pub fn save_png(rgba_data: &[u8], width: u32, height: u32, path: &Path) -> Result<()> {
     use image::{ImageBuffer, Rgba};
@@ -382,5 +480,15 @@ mod tests {
         assert_eq!(PixelFormat::from_name("PF_DXT1"), PixelFormat::BC1);
         assert_eq!(PixelFormat::from_name("PF_DXT5"), PixelFormat::BC3);
         assert_eq!(PixelFormat::from_name("unknown"), PixelFormat::Unknown);
+    }
+
+    #[test]
+    fn test_morton_decode() {
+        assert_eq!(morton_decode(0), (0, 0));
+        assert_eq!(morton_decode(1), (1, 0));
+        assert_eq!(morton_decode(2), (0, 1));
+        assert_eq!(morton_decode(3), (1, 1));
+        assert_eq!(morton_decode(4), (2, 0));
+        assert_eq!(morton_decode(15), (3, 3));
     }
 }
